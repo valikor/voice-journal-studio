@@ -50,6 +50,11 @@ def main(argv=None):
     sub.add_parser("orange", help="apply Finder ORANGE labels: those memos are work, not for the journal (marked, never mined)")
     cl = sub.add_parser("clean", help="disk hygiene: old playback cache, big log, old database backups (moved to _to_delete/, never deleted); dry run unless --apply")
     cl.add_argument("--apply", action="store_true")
+    wp = sub.add_parser("wipe", help="delete what the app derived from recordings (never the recordings); dry run unless --yes")
+    wp.add_argument("--yes", action="store_true", help="actually delete (asks you to type 'wipe' first)")
+    wp.add_argument("--all", action="store_true", help="every derived thing: database, clips, caches, logs, exports, trained models (the default)")
+    wp.add_argument("--recording", metavar="ID", help="only this recording's database rows and files derived from it")
+    wp.add_argument("--force", action="store_true", help="with --yes when stdin is not a terminal: skip the typed confirmation")
     sk = sub.add_parser("autoskip", help="file the lowest N%% of waiting cards as 'auto_skipped' (reversible); --restore brings them back")
     sk.add_argument("--pct", type=float, default=25)
     sk.add_argument("--by", choices=["order", "model"], default="order", help="order = bottom of the Triage order (default); model = lowest keep-probability")
@@ -176,6 +181,11 @@ def main(argv=None):
         from . import clean
         import json
         print(json.dumps(clean.run(a.apply), indent=2))
+    elif a.cmd == "wipe":
+        from . import wipe
+        if a.all and a.recording:
+            p.exit(2, "vjs wipe: --all and --recording are exclusive\n")
+        return wipe.run(scope="recording" if a.recording else "all", rec_id=a.recording, yes=a.yes, force=a.force)[0]
     elif a.cmd == "autoskip":
         from . import autoskip
         r = autoskip.restore(a.month, a.top) if a.restore else autoskip.run(a.pct, a.dry_run, a.by)
