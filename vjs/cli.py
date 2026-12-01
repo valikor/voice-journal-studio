@@ -23,6 +23,7 @@ def main(argv=None):
     nt.add_argument("--restore", action="store_true", help="put the model's original notes back"); nt.add_argument("--regen", action="store_true", help="GPU: rewrite replaced notes from the current card text")
     nt.add_argument("--limit", type=int, default=300)
     sub.add_parser("status")
+    sub.add_parser("doctor", help="check this Mac is ready: tools, Python packages, models, servers, recordings folder")
     sub.add_parser("publish", help="write 'ready' moments into the journal repo")
     sub.add_parser("retry", help="reset recordings that errored")
     sc = sub.add_parser("spotcheck", help="listen to flagged/sampled lines and judge them")
@@ -75,7 +76,10 @@ def main(argv=None):
     u.add_argument("--limit", type=int)
     a = p.parse_args(argv)
 
-    if a.cmd == "run":
+    if a.cmd == "doctor":
+        from . import doctor
+        return 1 if doctor.run() else 0
+    elif a.cmd == "run":
         from .pipeline import run
         run(limit=a.limit, only=a.file, skip_llm=a.no_llm, usage=not a.no_usage)
     elif a.cmd == "serve":
