@@ -26,4 +26,4 @@ One SQLite file (`data/studio.db`), one small HTTP server (`vjs/server.py`), pla
 `publish.py` writes one markdown block per card into a static-site repo you point `journal_repo` at, and `journal_audio.py` cuts a normalised clip per published card. The site itself is yours; the privacy model we use is in `PRIVACY.md`.
 
 ## Idle-GPU jobs
-`vjs/idle*.py`-style jobs are *report-only*: they write markdown reports and key-value progress, never change cards, and resume where they stopped. A `data/PAUSE` file pauses them between items.
+Only `vjs/audit.py` (`python -m vjs.audit`) is fully report-only: it writes a markdown report to `exports/` and a checkpoint to `data/audit_state.json`, never changes cards, and resumes where it stopped. The other long jobs run through `vjs/cli.py` (`punchlines`, `spotcheck`, `langscan`, `compare`, `learn`, `rank`, `voice`) and are resumable, but they *do* write their own results — punchlines and labels, decisions, or the learned order — so they are not read-only. None of them has a `data/PAUSE` file: stop one with Ctrl-C and run it again to continue.

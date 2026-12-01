@@ -168,6 +168,17 @@ def _run_checks(db, quiet=False):
     return bad
 
 
+def _drop_cached_conn(vdb):
+    c = getattr(vdb._local, "c", None)
+    if c is not None:
+        try:
+            c.close()
+        except Exception:
+            pass
+        vdb._local.c = None
+    vdb._schema_done = False   # schema is created once per process; the temp DB needs its own
+
+
 # --------------------------------------------------------------------------- unittest entry
 class _EndToEnd(unittest.TestCase):
     """The same three checks as one test, on the synthetic fixture."""
@@ -176,8 +187,12 @@ class _EndToEnd(unittest.TestCase):
         tmp = tempfile.mkdtemp()
         db = os.path.join(tmp, "t.db")
         from vjs import db as vdb
-        with mock.patch.object(vdb, "DB_PATH", db):
-            _insert_fixture()
+        _drop_cached_conn(vdb)   # db.conn() caches one connection per thread; a test that ran earlier may hold the default DB
+        try:
+            with mock.patch.object(vdb, "DB_PATH", db):
+                _insert_fixture()
+        finally:
+            _drop_cached_conn(vdb)
         srv = _start({**os.environ, "VJS_DB": db})
         if srv is None:
             self.skipTest(f"the review app could not be started on port {PORT}")

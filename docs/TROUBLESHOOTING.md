@@ -57,7 +57,7 @@ Put both in `~/whisper-models`, or set `whisper.model` / `whisper.vad_model` in 
 
 `whisper-server` itself is installed by `brew install whisper-cpp`; `doctor` says if it's not on your `PATH`, or if `whisper.server_bin` points at something that isn't executable, or if the VAD helper `whisper-vad-speech-segments` is missing (the same `brew` formula installs it).
 
-`whisper server running: NOT RUNNING` is **normal and not an error**: `./vjs.sh run` starts whisper-server itself and waits up to ~3 minutes for it. If `run` fails with `whisper-server did not come up`, read `data/whisper-server.log` for the reason. If it fails with `whisper model not found: …`, that path is your `whisper.model`.
+`– whisper server running` with the note "not running …" is **normal and not an error** (`doctor` deliberately prints a `–`, not a `✓`, next to it): `./vjs.sh run` starts whisper-server itself and waits up to ~3 minutes for it. If `run` fails with `whisper-server did not come up`, read `data/whisper-server.log` for the reason. If it fails with `whisper model not found: …`, that path is your `whisper.model`.
 
 ## Port 8765 in use
 

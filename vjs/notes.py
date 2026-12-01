@@ -49,6 +49,8 @@ def text_hash(lines):
 
 
 def _quotes(note):
+    # F-2 (known, left as is): quotes whose normalised form is shorter than 3 chars ("ok", "no") are not checked —
+    # a one- or two-letter quote matches almost any line fuzzily, so checking them would flag honest notes.
     out = []
     for m in re.finditer(r"(?<![\w])['‘“\"](.+?)['’”\"](?![\w])", note):
         q = m.group(1).strip()
@@ -98,7 +100,10 @@ def generic_vocab():
 
 def verify(note, lines, generic=None, detail=False):
     """→ (ok, [hard reasons]); with detail=True → (ok, hard, soft). hard = contradicts the card (replace the note);
-    soft = interpretive wording the card doesn't show (trim the interpretation, keep the facts). `lines` = card_lines(m)."""
+    soft = interpretive wording the card doesn't show (trim the interpretation, keep the facts). `lines` = card_lines(m).
+
+    `generic` (words too common in your notes to be claims): pass a set to use it as given — an empty set means "no
+    generic words", and is honoured; only the default None reads the database, once per process (cached)."""
     why, soft = [], []
     if not note or not note.strip():
         return (False, ["empty"], []) if detail else (False, ["empty"])
@@ -246,7 +251,7 @@ def regen(limit=200, statuses=("pending", "journal"), verbose=True):
                 cand = (out.get("note") or "").strip()
             except Exception:
                 break
-            ok, _w = verify(cand, lines)
+            ok, _w = verify(cand, lines, generic_vocab())  # read once, outside the loop
             if ok:
                 note = cand
                 break

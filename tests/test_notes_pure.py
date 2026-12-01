@@ -1,10 +1,12 @@
 """T-001: fast tests for the pure helpers norm() and verify() in vjs/notes.py.
 
 Run: python3 -m pytest tests -q   (or python3 -m unittest tests.test_notes_pure -v).
-No DB: verify() takes the card lines explicitly and `generic` is passed as an explicit set, so there is no query."""
+No DB: verify() takes the card lines explicitly and `generic` is passed as an explicit set, so there is no query
+(F-3); tests that must prove no query happens patch vjs.db.rows to raise."""
 import os
 import sys
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from vjs import notes  # noqa: E402
@@ -99,8 +101,49 @@ class Verify(unittest.TestCase):
         self.assertTrue(soft and soft[0].startswith("translation not checkable"))
 
     def test_short_quote_is_ignored(self):
-        # quotes whose normalised form is under 3 chars are not checked
+        # F-2 (left as is): quotes whose normalised form is under 3 chars are not checked
         self.assertTrue(notes.verify("She says 'ok'.", card(("kid", "hello")), NO_GENERIC)[0])
+
+
+class GenericPassedIn(unittest.TestCase):
+    """F-3: verify() touches the database only when `generic` is left as None, and an explicit empty set is respected."""
+
+    def test_passed_set_never_reads_the_db(self):
+        with mock.patch("vjs.db.rows", side_effect=AssertionError("read the database")):
+            ok, hard, soft = notes.verify("She says 'hello there' — a wonderland of foxes.",
+                                          card(("kid", "hello there")), set(), detail=True)
+        self.assertTrue(ok)
+        self.assertEqual(hard, [])
+        self.assertTrue(soft and soft[0].startswith("content not on the card"))  # an empty set: every word counts
+
+    def test_passing_generic_vocab_byte_for_byte_does_not_hit_the_db_again(self):
+        with mock.patch.object(notes, "_GENERIC", set()):  # as if generic_vocab() had run
+            with mock.patch("vjs.db.rows", side_effect=AssertionError("read the database")):
+                self.assertTrue(notes.verify("She says 'hello there'.", card(("kid", "hello there")),
+                                             notes.generic_vocab())[0])
+
+    def test_empty_set_is_not_replaced_by_the_db_words(self):
+        lines = card(("kid", "hello there"))
+        note = "She says 'hello there' — a wonderland of foxes."
+        with mock.patch.object(notes, "_GENERIC", {"wonderland", "foxes"}), \
+                mock.patch("vjs.db.rows", side_effect=AssertionError("read the database")):
+            self.assertEqual(notes.verify(note, lines, set(), detail=True), (True, [], ["content not on the card: foxes, wonderland"]))
+            self.assertEqual(notes.verify(note, lines, detail=True), (True, [], []))  # None: the cached DB words apply
+
+    def test_default_none_reads_the_db_once(self):
+        # generic_vocab() reads the DB once per process: 25+ notes with the same word make it "generic"
+        calls = []
+
+        def rows(sql, *args):
+            calls.append(sql)
+            return [{"why": "wonderful"} for _ in range(25)] + [{"why": "foxes"}]
+
+        with mock.patch.object(notes, "_GENERIC", None), mock.patch("vjs.db.rows", side_effect=rows):
+            self.assertEqual(notes.generic_vocab(), {"wonderful"})
+            self.assertEqual(notes.generic_vocab(), {"wonderful"})
+            self.assertEqual(notes.verify("She says 'hello there' — wonderful.", card(("kid", "hello there")), detail=True),
+                             (True, [], []))  # None → generic_vocab(), not a fresh query
+        self.assertEqual(len(calls), 1)
 
 
 if __name__ == "__main__":

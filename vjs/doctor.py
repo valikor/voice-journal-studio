@@ -1,7 +1,8 @@
 """`vjs doctor`: is this Mac ready to run Voice Journal Studio?
 
-Prints one line per check — `✓ name` or `✗ name: how to fix` — plus one indented note line under
-skipped checks (e.g. "whisper server running: NOT RUNNING"). Exit code 1 if any required check fails.
+Prints one line per check — `✓ name`, `– name (and why it is neither a pass nor a failure)`, or
+`✗ name: how to fix` — plus one indented note line under a `–` check (e.g. "whisper server not running").
+Exit code 1 if any required check fails.
 
 Rules (T-002):
   * every check is a small function returning (ok, message) — message is the fix line when ok is False;
@@ -24,6 +25,7 @@ from urllib.parse import urlparse
 
 CHECK_MARK = "✓"
 CROSS_MARK = "✗"
+SKIP_MARK = "–"  # "not a failure, and not something a tick should claim" — e.g. a server that isn't running yet
 
 MIN_PYTHON = (3, 10)
 LMSTUDIO_HOST = "127.0.0.1"
@@ -230,7 +232,8 @@ def check_whisper_running(cfg):
     try:
         status, _ = _localhost_get(url)
     except Exception:
-        return Result(True, "NOT RUNNING (not required — vjs starts whisper-server on demand; 'vjs.sh run' starts it now)", status="skip")
+        # no tick here: a green check next to "NOT RUNNING" reads as a contradiction
+        return Result(True, f"not running at {url} — not required, vjs starts whisper-server on demand ('vjs.sh run' starts it now)", status="skip")
     if 200 <= status < 500:
         return Result(True, f"answering on {url}")
     return Result(True, f"answered HTTP {status} on {url} — if that keeps happening, check data/whisper-server.log", status="skip")
@@ -379,9 +382,9 @@ def _run_one(name, fn, cfg, required):
 def run(cfg=None, out=None):
     """Run every check and print the report. Returns the number of failed required checks (0 = ready).
 
-    Output is one line per check (`✓ name` / `✗ name: fix`); the whisper-server check, when it is simply
-    not running, says NOT RUNNING and still ticks (vjs starts it on demand); the indented note line also
-    carries extra detail, e.g. which LM Studio model is loaded.
+    Output is one line per check (`✓ name` / `✗ name: fix`); a check that is neither a pass nor a failure
+    prints `– name` plus an indented note (e.g. "whisper server not running" — vjs starts it on demand).
+    The note line also carries extra detail, e.g. which LM Studio model is loaded.
     """
     out = out or sys.stdout
     plain = not getattr(out, "isatty", lambda: False)()  # piped output: drop the "  · " note mark
@@ -396,7 +399,9 @@ def run(cfg=None, out=None):
     for name, fn, required in CHECKS:
         res = _run_one(name, fn, cfg, required)
         if res.status == "skip":
-            out.write(f"{CHECK_MARK} {name}\n")
+            # a plain "– name" when the message already reads as the reason ("not running at …")
+            label = "" if res.message[:1].islower() else ": " + res.message.split(" (")[0].split(" — ")[0]
+            out.write(f"{SKIP_MARK} {name}{label}\n")
             out.write(f"  {'· ' if not plain else ''}{res.message}\n")
         elif res.status == "ok":
             out.write(f"{CHECK_MARK} {name}\n")

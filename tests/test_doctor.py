@@ -259,7 +259,8 @@ class WhisperRunningCheck(unittest.TestCase):
         r = doctor.check_whisper_running({"whisper": {"host": "127.0.0.1", "port": port}})
         self.assertIs(r.ok, True)
         self.assertEqual(r.status, "skip")
-        self.assertIn("NOT RUNNING", r.message)
+        self.assertIn("not running", r.message)  # F-10: neutral wording, no "NOT RUNNING" shout
+        self.assertNotIn("NOT RUNNING", r.message)
 
     def test_answered(self):
         srv = _FakeHTTP((200, {"Content-Type": "text/plain", "Content-Length": "2"}, b"ok"))
@@ -439,15 +440,26 @@ class Runner(unittest.TestCase):
         self.assertNotIn("Traceback", text)
         self.assertIn("1 problem(s)", text)
 
-    def test_skip_is_a_tick_with_a_note_and_not_a_failure(self):
-        checks = [("whisper server running", lambda cfg: doctor.Result(True, "NOT RUNNING", status="skip"), False)]
+    def test_skip_is_a_dash_with_a_note_and_not_a_failure(self):
+        # F-10: not running is neither a pass (no tick) nor a failure
+        checks = [("whisper server running",
+                   lambda cfg: doctor.Result(True, "not running at http://localhost:1/ — not required", status="skip"), False)]
         out = io.StringIO()
         with _FakeChecks(self, checks):
             failed = doctor.run(cfg={}, out=out)
         self.assertEqual(failed, 0)
         lines = out.getvalue().splitlines()
-        self.assertEqual(lines[0], "✓ whisper server running")
-        self.assertIn("NOT RUNNING", lines[1])
+        self.assertEqual(lines[0], "– whisper server running")
+        self.assertIn("not running", lines[1])
+        self.assertNotIn("✓", out.getvalue())
+
+    def test_skip_with_a_reason_reads_as_label_and_reason(self):
+        checks = [("LM Studio server + model", lambda cfg: doctor.Result(True, "Loaded: a; vjs expects b", status="skip"), True)]
+        out = io.StringIO()
+        with _FakeChecks(self, checks):
+            failed = doctor.run(cfg={}, out=out)
+        self.assertEqual(failed, 0)
+        self.assertEqual(out.getvalue().splitlines()[0], "– LM Studio server + model: Loaded: a; vjs expects b")
 
     def test_bad_return_type_is_contained(self):
         checks = [("weird", lambda cfg: "ok!", True)]
@@ -483,7 +495,8 @@ class MachineWithoutWhisper(unittest.TestCase):
         self.assertNotIn("Traceback", text)
         self.assertIn("✗ whisper-server installed: whisper-server not found", text)
         self.assertIn("brew install whisper-cpp", text)
-        self.assertIn("✓ whisper server running", text)
+        self.assertIn("– whisper server running", text)  # F-10: a neutral line, not a tick
+        self.assertNotIn("✓ whisper server running", text)
         self.assertIn("✓ Apple Silicon macOS", text)
         self.assertGreaterEqual(failed, 4)
 

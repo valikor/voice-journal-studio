@@ -211,6 +211,7 @@ def _shorthand(text):
 def render_line(emoji, text, translation="", glosses=None):
     """Sounds and actions in [square brackets] (or *asterisks*) render as journal annotations
     *[giggles]*, kept outside the quote marks: [crying] Mommy!! → 👧 *[crying]* "Mommy!!" """
+    emoji = (emoji or "").strip()  # a speaker with no emoji must not print "None" in front of the line
     text = _shorthand((text or "").strip())
     # a sound that is the OBJECT of the sentence ("When I hear the [woo] that means recess is over") is part of what she said,
     # not a stage direction: quote it inline instead of pulling it out as an italic annotation.

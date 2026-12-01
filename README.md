@@ -85,11 +85,11 @@ python3 -m venv .venv && ./.venv/bin/pip install -r requirements.txt
 python3 -m vjs.doctor
 ```
 
-One line per check, `✓` or `✗` with the fix right there. Exit code `0` means ready; exit code `1` means at least one required check failed. Fix each `✗` and run it again. Notes:
+One line per check: `✓` passes, `✗` failed (with the fix right there), and `–` is something neither — e.g. whisper-server, which vjs starts on demand. Exit code `0` means ready; exit code `1` means at least one required check failed. Fix each `✗` and run it again. Notes:
 
 - Everyone can run `python3 -m vjs.doctor` from a fresh checkout: it is **stdlib only**.
 - **Only after step 2** the launcher wrapper `./vjs.sh doctor` works too — `vjs.sh` runs `.venv/bin/python`, so before the venv exists it fails with "No such file or directory".
-- "whisper server running: NOT RUNNING" is normal and **not** a failure. `./vjs.sh run` starts whisper-server itself.
+- `– whisper server running` (with "not running …") is normal and **not** a failure. `./vjs.sh run` starts whisper-server itself.
 - A failed "config.local.json" check is expected until step 4, and a failed "recordings folder" check until `sources` points at a folder that has audio in it (step 4, or step 5's demo).
 
 The checks are listed with fixes in [`docs/TROUBLESHOOTING.md`](docs/TROUBLESHOOTING.md).

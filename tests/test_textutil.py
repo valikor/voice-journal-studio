@@ -63,8 +63,15 @@ class RenderLine(unittest.TestCase):
 
     def test_empty_text(self):
         self.assertEqual(textutil.render_line("", "  "), '""')
-        # NOTE (reported, not asserted): render_line(None, None) returns 'None ""' — a None emoji leaks into the line.
         self.assertEqual(textutil.render_line("", None), '""')
+
+    def test_missing_emoji_does_not_print_none(self):
+        # F-1: a speaker without an emoji must not leak "None" into the line
+        self.assertEqual(textutil.render_line(None, "hello"), '"hello"')
+        self.assertEqual(textutil.render_line(None, None), '""')
+        self.assertEqual(textutil.render_line(None, "[crying] Mommy!!"), '*[crying]* "Mommy!!"')
+        self.assertEqual(textutil.render_line(None, "这是一个机器人", "This is a robot"),
+                         '"这是一个机器人" *(This is a robot)*')
 
     def test_english_line_keeps_ascii_punctuation(self):
         # the Chinese keyboard produces "letters。"; an English sentence keeps English punctuation
