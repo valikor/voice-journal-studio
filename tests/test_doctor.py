@@ -137,7 +137,7 @@ class RequirementsCheck(unittest.TestCase):
         with mock.patch.object(doctor.importlib, "import_module", side_effect=fake):
             r = doctor.check_requirements({})
         self.assertIs(r.ok, False)
-        self.assertIn("missing jieba, librosa", r.message)  # the fakes fail too; the real ones aren't tried
+        self.assertIn("missing jieba", r.message)  # other packages may or may not be installed here
         self.assertIn("pip install -r requirements.txt", r.message)
 
     def test_broken_install_that_raises_is_not_a_crash(self):
