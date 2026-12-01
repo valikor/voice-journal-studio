@@ -27,15 +27,40 @@ Voice Memos ─▶ intake ─▶ VAD + whisper ─▶ pitch + voice model → wh
 
 ## Quick start (macOS, Apple Silicon)
 
-Needs an Apple Silicon Mac and macOS (Intel Macs and Rosetta shells are refused; `vjs doctor` says so). Time: mostly downloads (the ~3 GB whisper model and a ~30B LM Studio model), so allow an hour or more on a first install; we have not timed a clean-machine run yet. Run every command from the project folder **in Terminal**.
+Needs an Apple Silicon Mac and macOS (Intel Macs and Rosetta shells are refused; `vjs doctor` says so). Time: mostly downloads (the ~3 GB whisper model and a ~30B LM Studio model), so allow an hour or more on a first install; we have not timed a clean-machine run yet.
 
-### 1. Install the tools
+### Setup in one command
+
+Clone the repo, open **Terminal**, and run:
+
+```bash
+./scripts/setup.sh
+```
+
+It checks that this is an Apple Silicon Mac with Homebrew (stop and tell you otherwise), installs `whisper-cpp` and `ffmpeg` (only if they are missing), creates `.venv` and installs `requirements.txt`, copies `config.example.json` to `config.local.json` (never over an existing one), downloads the two whisper models into `~/whisper-models` (~3 GB and ~2 MB; it asks first), runs `python3 -m vjs.doctor`, and prints the next steps. Safe to run twice: it skips what is already done.
+
+- `./scripts/setup.sh --yes` does the same without asking before the ~3 GB download.
+- `./scripts/setup.sh --dry-run` prints what it would do and changes nothing (nothing is downloaded).
+- It needs Homebrew already installed ([brew.sh](https://brew.sh)). It only contacts Homebrew, PyPI (for the Python packages) and huggingface.co (the two model files); nothing about you is sent anywhere.
+- Stop it and run it again if a download is cut off: it resumes.
+- **Extra downloads:** the first Python install pulls in ~200 MB of packages (librosa, numpy) from PyPI, beyond the models and Homebrew.
+- `doctor` will end with some `✗` lines: LM Studio is not installed yet (next step) and `config.local.json` still points at a sample recordings folder. Fix each `✗` and run `./vjs.sh doctor` again.
+
+### Next: LM Studio, then configure, then the demo
+
+- **[LM Studio](https://lmstudio.ai)**: install it, download a ~30B instruct model (we use Qwen3-30B-A3B), then **Developer** tab → **Start Server** (it listens on `:1234`). Turn on "Run at login" if you want it always there. A model that is downloaded but not loaded is fine: `./vjs.sh run` loads it (the id it loads is `llm.model` in `vjs/config.py`, overridable in `config.local.json` — a different model is fine as long as you set it there).
+- Then [configure `config.local.json`](#4-configure) and [try the demo](#5-try-the-synthetic-demo-no-real-people-no-real-audio).
+
+<details>
+<summary><b>Manual setup</b> (what the script does, step by step)</summary>
+
+#### 1. Install the tools
 
 ```bash
 brew install whisper-cpp ffmpeg
 ```
 
-- **[LM Studio](https://lmstudio.ai)**: install it, download a ~30B instruct model (we use Qwen3-30B-A3B), then **Developer** tab → **Start Server** (it listens on `:1234`). Turn on "Run at login" if you want it always there. A model that is downloaded but not loaded is fine: `./vjs.sh run` loads it (the id it loads is `llm.model` in `vjs/config.py`, overridable in `config.local.json` — a different model is fine as long as you set it there).
+- **LM Studio**: see above.
 - **Whisper models** in `~/whisper-models`:
 
   ```bash
@@ -46,7 +71,7 @@ brew install whisper-cpp ffmpeg
 
   (They are ~3 GB and ~2 MB. Already have them elsewhere? Point `whisper.model` and `whisper.vad_model` in `config.local.json` at them. See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for what each one is for.)
 
-### 2. Install the Python side
+#### 2. Install the Python side
 
 Python 3.10 or newer (`brew install python@3.12` if `python3 --version` is older):
 
@@ -54,7 +79,7 @@ Python 3.10 or newer (`brew install python@3.12` if `python3 --version` is older
 python3 -m venv .venv && ./.venv/bin/pip install -r requirements.txt
 ```
 
-### 3. Check the machine
+#### 3. Check the machine
 
 ```bash
 python3 -m vjs.doctor
@@ -69,7 +94,11 @@ One line per check, `✓` or `✗` with the fix right there. Exit code `0` means
 
 The checks are listed with fixes in [`docs/TROUBLESHOOTING.md`](docs/TROUBLESHOOTING.md).
 
+</details>
+
 ### 4. Configure
+
+`setup.sh` already copied `config.example.json` to `config.local.json` (skipping this if you had one); all that is left is to edit it:
 
 ```bash
 cp config.example.json config.local.json   # gitignored; then edit it
@@ -80,7 +109,7 @@ cp config.example.json config.local.json   # gitignored; then edit it
 ### 5. Try the synthetic demo (no real people, no real audio)
 
 ```bash
-# the python3 lines use the .venv from step 2: first run  source .venv/bin/activate
+# the python3 line uses the .venv setup.sh made: first run  source .venv/bin/activate
 python3 scripts/make_demo_audio.py demo/inbox  # three fictional scenes, rendered with the macOS `say` voices
 cp demo/config.demo.json config.local.json      # demo settings (keep a copy of your real one first)
 ./vjs.sh doctor                                 # everything should now be ✓
@@ -102,7 +131,7 @@ Full Disk Access, LM Studio not answering, whisper model paths, port 8765 in use
 |---|---|
 | `vjs/` | the pipeline and the review server (Python, stdlib HTTP + SQLite) |
 | `web/` | the review app (plain HTML/JS/CSS, no build step — opened by `vjs/server.py`) |
-| `scripts/` | demo audio generator, PII gate |
+| `scripts/` | one-command setup (`setup.sh`), demo audio generator, PII gate |
 | `tests/` | unit tests (see [`CONTRIBUTING.md`](CONTRIBUTING.md) for how to run them) |
 | `docs/` | architecture, privacy model, fine-tuning recipe, why, troubleshooting |
 | `config.example.json` | template for `config.local.json` (names, folders, model paths) |
