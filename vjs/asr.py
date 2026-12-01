@@ -116,6 +116,41 @@ def _clean(text):
     return m.group(1).strip() + (t[-1] if t[-1] in ".。!?！？," and not m.group(1).endswith(t[-1]) else "") if m else t
 
 
+# Only Chinese and English are spoken here (plus the odd Spanish/French word, e.g. counting). Whisper's auto-detect sometimes
+# "hears" kid noise as Korean/Japanese/Russian/etc. and invents text: re-decode as en/zh and keep it only if confident, else [inaudible].
+ALLOWED_LANGS = {"en", "zh", "yue", "es", "fr"}
+FOREIGN_SCRIPT = re.compile(r"[\uac00-\ud7af\u3040-\u30ff\u0400-\u04ff\u0590-\u06ff\u0e00-\u0e7f\u0900-\u097f]")
+INAUDIBLE = "[inaudible]"
+
+
+def _mean_lp(res):
+    v = [x.get("avg_logprob") for x in res.get("segments", []) if x.get("avg_logprob") is not None]
+    return sum(v) / len(v) if v else -9.0
+
+
+def _recover_language(a, prompt, res):
+    """res came back in a language we don't speak: retry forced en and zh, keep the better one if it is confident; else one [inaudible]."""
+    best = None
+    for lg in ("en", "zh"):
+        try:
+            r = _post(a, lg, prompt)
+        except Exception:
+            continue
+        txt = " ".join(x.get("text", "") for x in r.get("segments", []))
+        if FOREIGN_SCRIPT.search(txt):
+            continue
+        score = _mean_lp(r)
+        if best is None or score > best[0]:
+            best = (score, r)
+    if best and best[0] > -0.8:
+        return best[1]
+    segs = res.get("segments", [])
+    if not segs:
+        return res
+    lo, hi = float(segs[0].get("start", 0)), float(segs[-1].get("end", 0))
+    return {"language": "", "segments": [{"start": lo, "end": hi, "text": INAUDIBLE, "avg_logprob": -1.0, "no_speech_prob": 0.0}]}
+
+
 def transcribe_wav(wav_path, prompt="", progress=None):
     ensure_server()
     audio, sr = sf.read(str(wav_path), dtype="float32")
@@ -134,6 +169,9 @@ def transcribe_wav(wav_path, prompt="", progress=None):
             print(f"    chunk {i} failed: {e}")
             continue
         lang = res.get("language") or res.get("detected_language")
+        if (lang and lang not in ALLOWED_LANGS) or FOREIGN_SCRIPT.search(" ".join(x.get("text", "") for x in res.get("segments", []))):
+            res = _recover_language(a, prompt, res)
+            lang = res.get("language") or lang
         for s in res.get("segments", []):
             text = _clean(s.get("text"))
             if not text:
