@@ -140,7 +140,9 @@ Full Disk Access, LM Studio not answering, whisper model paths, port 8765 in use
 
 ## Status
 
-Real-world use since 2026 on ~640 recordings / ~75,000 child lines. It is a personal tool made public: expect rough edges, macOS-specific paths and opinions. Issues and ideas welcome; see [`CONTRIBUTING.md`](CONTRIBUTING.md).
+[![CI](https://github.com/valikor/voice-journal-studio/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/valikor/voice-journal-studio/actions/workflows/ci.yml)
+
+Real-world use since 2026 on ~640 recordings / ~75,000 child lines. It is a personal tool made public: expect rough edges, macOS-specific paths and opinions. Issues and ideas welcome; see [`CONTRIBUTING.md`](CONTRIBUTING.md) for how to run the tests.
 
 ## License
 

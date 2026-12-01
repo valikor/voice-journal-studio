@@ -11,12 +11,14 @@ Do the README Quick start once (tools, `.venv`, `config.local.json`, `python3 -m
 Python 3.10+ (stdlib `unittest`; pytest is not required). From the project folder:
 
 ```bash
-python3 -m unittest tests.test_textutil tests.test_notes_pure tests.test_doctor -v
+python3 -m unittest tests.test_textutil tests.test_notes_pure tests.test_doctor tests.test_wipe tests.test_setup_sh -v
+python3 -m unittest tests.test_idempotent_edits -v   # starts the review app on port 8791; skips if it cannot
 ./.venv/bin/python tests/test_notes.py        # note-vs-card consistency examples (plain script)
 node tests/test_notation.js                   # needs Node; reads the parser out of web/app.js
 ```
 
-- `tests/test_idempotent_edits.py` needs a **populated** `data/studio.db` (it copies it and starts a server on port 8791 to apply the same edit twice). On a fresh checkout it fails at the first query. Don't run it against real data if you care about the copy.
+- `tests/test_idempotent_edits.py` applies the same split / added line / hide twice through the app and checks nothing changed. It runs against a copy of `data/studio.db` when that has a card to edit, and otherwise against a synthetic fixture it writes itself (a few lines, one moment, all invented). It needs an interpreter with `requirements.txt` installed (yours, or `.venv` from `setup.sh`) and port 8791 free; without those it skips. Run it as the plain script (`./.venv/bin/python tests/test_idempotent_edits.py`) to get one PASS/FAIL line per check.
+- GitHub Actions runs the same commands on macOS (`.github/workflows/ci.yml`).
 
 ## Privacy rules for contributions
 

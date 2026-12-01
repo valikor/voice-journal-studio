@@ -1,0 +1,55 @@
+# Tests on a clean macOS runner: no data/, no .venv, no whisper/LM Studio; network only for pip and the actions.
+# tests.test_setup_sh (~270 s, real pip installs) is left out until it fakes pip (F-15); `bash -n` covers setup.sh syntax.
+# The steps are the commands CONTRIBUTING.md lists (plus parse and PII checks), run from the project folder.
+# tests/test_idempotent_edits.py needs an app engine; it skips (never fails) when it cannot start one.
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: macos-14
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python3 -m pip install --upgrade pip
+          python3 -m pip install -r requirements.txt
+
+      - name: Unit tests (plain unittest)
+        run: python3 -m unittest -v tests.test_textutil tests.test_notes_pure tests.test_doctor tests.test_wipe
+
+      - name: Note-vs-card examples (plain script)
+        run: python3 tests/test_notes.py
+
+      # needs numpy/requests (installed above) to start the app on port 8791; skips, never fails, when it cannot
+      - name: Idempotent edits (unittest)
+        run: python3 -m unittest -v tests.test_idempotent_edits
+
+      - name: Edit notation (node, reads web/app.js)
+        run: node tests/test_notation.js
+
+      - name: Shell scripts parse
+        run: bash -n vjs.sh scripts/setup.sh
+
+      - name: Python parses (same files unittest imports)
+        run: python3 -m compileall -q vjs tests scripts
+
+      - name: PII gate (generic patterns; the name denylist is private)
+        run: python3 scripts/pii_gate.py .
+
