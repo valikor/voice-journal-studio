@@ -63,7 +63,7 @@ DEFAULTS = {
     # Every spelling of one person, grouped: [["Pinyin/Latin form", "简体 form", "nickname", ...], ...]; first item is canonical.
     # Real names live ONLY in config.local.json. ASR bias, note verification and the lexicon treat each group as one entity.
     "name_groups": [],
-    # the owner's typing shorthand, expanded when a line is rendered for the journal: {"xkx": "<hanzi>"} (config.local.json)
+    # the owner's typing shorthand, expanded when a line is rendered for the journal: {"abc": "<hanzi>"} (config.local.json)
     "shorthand": {},
 }
 

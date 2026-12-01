@@ -197,7 +197,7 @@ def _render_speech(emoji, text, translation="", glosses=None):
 
 
 def _shorthand(text):
-    """the owner's typing shorthand from config.local.json ("shorthand": {"xkx": "<hanzi>"}) expanded as whole words, e.g. an initials
+    """the owner's typing shorthand from config.local.json ("shorthand": {"abc": "<hanzi>"}) expanded as whole words, e.g. an initials
     typed in a note that the input method left as Latin letters."""
     try:
         from .config import CFG
