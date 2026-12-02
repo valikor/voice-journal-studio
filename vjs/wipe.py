@@ -2,7 +2,7 @@
 
   ./vjs.sh wipe                         dry run: what --all would delete (paths, sizes, totals)
   ./vjs.sh wipe --yes                   delete it (asks you to type the word "wipe" first)
-  ./vjs.sh wipe --recording <id>        dry run for ONE recording: its rows + voiceprint / cached audio
+  ./vjs.sh wipe --recording <id>        dry run for ONE recording: its rows, voiceprint / cached audio, playback clips
   ./vjs.sh wipe --recording <id> --yes  delete those (same prompt)
 
 Defaults are the privacy defaults: a dry run unless --yes, and the scope that removes everything this app
@@ -18,6 +18,7 @@ Safety rules (all enforced, also under --yes):
   * `--yes` needs the word "wipe" typed at a prompt, unless stdin is not a TTY and --force is given.
 """
 import os
+import re
 import shutil
 import sqlite3
 import sys
@@ -31,7 +32,7 @@ DB_SIDECARS = ("-wal", "-shm", "-journal")  # SQLite's own files next to the dat
 
 # What the app writes under the project data directory (vjs/config.py DATA), with the module that writes it.
 LAYOUT = {
-    "clips": "vjs/audio.py — playback clip cache (hash-named)",
+    "clips": "vjs/audio.py — playback clip cache (hash-named), its index.tsv and the clips it names",
     "wav": "vjs/audio.py — 16 kHz cache while a recording is processed",
     "emb": "vjs/voice.py — voiceprints, one .npz per recording",
     "exports": "vjs/publish.py, vjs/autopolish.py, vjs/compare.py — export files",
@@ -238,23 +239,125 @@ def plan_recording(rec_id, cfg=None):
     rec_id = str(rec_id).strip()
     if not recording_exists(rec_id):
         raise Refused(f"no recording {rec_id!r} in the database")
-    rec = _query("SELECT id, filename, status FROM recordings WHERE id=?", (rec_id,))[0]
+    rec = _query("SELECT id, path, filename, status FROM recordings WHERE id=?", (rec_id,))[0]
     targets = []
-    for raw in (os.path.join(data_root(), "emb", f"{rec_id}.npz"), os.path.join(data_root(), "wav", f"{rec_id}.wav")):
+    for raw in (os.path.join(root, "emb", f"{rec_id}.npz"), os.path.join(root, "wav", f"{rec_id}.wav")):
         p = _check_target(raw, sources, root)
+        if os.path.exists(p):
+            targets.append({"path": p, "exists": True, "kb": _size_kb(p)})
+    rec_paths = _recording_paths(rec_id, rec.get("path"))
+    matched, indexed = _clip_index(rec_paths)
+    for p in matched:  # the clips whose index line names this recording's file; re-validated like any target
+        p = _check_target(p, sources, root)
         if os.path.exists(p):
             targets.append({"path": p, "exists": True, "kb": _size_kb(p)})
     return {"scope": "recording", "rec_id": rec_id, "recording": rec, "targets": targets, "sources": sorted(sources),
             "root": root, "db": _check_db(DB_PATH, sources, root),
-            "db_rows": count_recording(rec_id), "clip_count": _clip_count()}
+            "db_rows": count_recording(rec_id), "clip_count": _clip_count(),
+            "clip_matched": len(matched), "clip_unindexed": _unindexed_clips(indexed)}
+
+
+CLIP_INDEX_NAME = "index.tsv"   # vjs/audio.py CLIP_INDEX: "<key>\t<source path>", one line per clip that module made
+CLIP_NAME = re.compile(r"^[0-9a-f]{20}\.(?:m4a|wav)$")  # what vjs/audio.py clip() names its files
+
+
+def _clip_dir():
+    return os.path.join(data_root(), "clips")
 
 
 def _clip_count():
-    d = os.path.join(data_root(), "clips")
+    """Playback clip files in data/clips (not the index, not a half-written temp file)."""
+    return len(_clip_files())
+
+
+def _clip_files():
+    """Every clip file in data/clips (the index and half-written temp files are not clips)."""
+    d = _clip_dir()
     try:
-        return sum(1 for f in os.listdir(d) if os.path.isfile(os.path.join(d, f)))
+        names = sorted(os.listdir(d))
     except OSError:
-        return 0
+        return []
+    return [os.path.join(d, f) for f in names if CLIP_NAME.match(f) and os.path.isfile(os.path.join(d, f))]
+
+
+def index_path(raw):
+    """The source path as vjs/audio.py's clip() writes it into the index (str(Path(path))), never resolved."""
+    return str(Path(_expand(raw)))
+
+
+def _recording_paths(rec_id, db_path):
+    """The file paths a recording is known by: the database's path, its previous path if it was moved, and the
+    real path of each (a clip cut before a move names the old text). Nothing else is ever matched."""
+    out = set()
+
+    def add(p):
+        if p:
+            out.add(index_path(p))
+            out.add(os.path.realpath(os.path.abspath(_expand(p))))
+
+    add(db_path)
+    if "recording_moves" in _tables():
+        try:
+            for r in _query("SELECT from_path FROM recording_moves WHERE rec_id=? ORDER BY id", (rec_id,)):
+                add(r["from_path"])
+        except sqlite3.Error:
+            pass
+    return out
+
+
+def _clip_index(rec_paths=None):
+    """Read data/clips/index.tsv. Returns (the clip files to delete — those of this recording, or every clip with a
+    live index line when rec_paths is None — and the set of clip keys that have a live index line).
+
+    The index is data an attacker (or a bug) could edit, so it is used conservatively. Lines not shaped exactly
+    like vjs/audio.py's "<20 hex chars>\t<path>" are ignored as if they were not there — never counted, never
+    acted on. The key is used ONLY to form candidate names inside data/clips (<key>.m4a / <key>.wav); anything
+    with a separator, another name or a different suffix matches no candidate. The line's source path is only
+    compared with the recording's own known paths (never resolved, never used as a path)."""
+    d = _clip_dir()
+    found, names = [], set()
+    try:
+        with open(os.path.join(d, CLIP_INDEX_NAME), encoding="utf-8", errors="surrogateescape") as fh:
+            lines = fh.read().splitlines()
+    except OSError:
+        return found, names
+    for line in lines:
+        key, sep, src = line.partition("\t")
+        # The key must be exactly a clip's file name without its extension: 20 hex chars, no separator. (The
+        # extension itself is always chosen here, from the two clip() writes, never taken from the line.)
+        if not CLIP_NAME.match(key + ".m4a") or os.path.basename(key) != key:
+            continue  # "" / "." / ".." / "../x" / "/abs/x" / a full file name: not a clip name inside data/clips
+        p = next((c for c in (os.path.join(d, key + ".m4a"), os.path.join(d, key + ".wav")) if os.path.isfile(c)), None)
+        if not sep or not src or p is None or os.path.islink(p):
+            continue  # not a line this app wrote, or its clip is already gone (or is a symlink): not live
+        names.add(key)
+        if rec_paths is None or index_path(src) in rec_paths:
+            found.append(p)
+    return found, names
+
+
+def _unindexed_clips(indexed):
+    """Clip files no index line names (made before the index existed): they cannot be matched to a recording."""
+    return [p for p in _clip_files() if Path(p).stem not in indexed]
+
+
+def _clip_index_prune(gone):
+    """After clips were deleted: rewrite index.tsv without the lines of the clip files in `gone` (names like
+    abc.m4a). The caller has validated the paths it deleted."""
+    d = _clip_dir()
+    idx = os.path.join(d, CLIP_INDEX_NAME)
+    try:
+        with open(idx, encoding="utf-8", errors="surrogateescape") as fh:
+            lines = fh.read().splitlines(keepends=True)
+    except OSError:
+        return
+    keep = [line for line in lines if line.partition("\t")[0] not in gone]
+    if len(keep) == len(lines):
+        return  # none of the deleted clips had a line: leave the file as it is
+    tmp = os.path.join(d, f".{CLIP_INDEX_NAME}.{os.getpid()}.tmp")
+    with open(tmp, "w", encoding="utf-8", errors="surrogateescape") as fh:
+        fh.write("".join(keep))
+    os.replace(tmp, idx)  # atomic: a reader sees the old index or the new one
 
 
 # --------------------------------------------------------------------------- printing
@@ -262,7 +365,7 @@ def _categories(plan):
     covers = ("database (studio.db + WAL/SHM), playback clips, 16 kHz cache, voiceprints, exports, trained "
               "models (data/ft), logs and run state")
     if plan["scope"] != "all":
-        return "this recording's rows and voiceprint / cached audio"
+        return "this recording's rows, voiceprint, cached audio and its cached playback clips"
     if not plan.get("db_in_data", True) and plan.get("db"):
         covers += f"; the database is outside it and is removed as well ({plan['db']})"
     return covers
@@ -300,8 +403,16 @@ def _show(plan, out):
         _parts_lines(plan, out)
     print("covers: " + _categories(plan), file=out)
     if plan["scope"] == "recording":
-        print(f"left alone: the {plan['clip_count']} cached playback clip(s) — their names are hashes of the source path "
-              "and times, so they cannot be matched to one recording; `wipe --all` removes them", file=out)
+        legacy = len(plan["clip_unindexed"])
+        print(f"cached playback clips deleted by this run: {plan['clip_matched']} (each listed above; matched through "
+              f"data/clips/{CLIP_INDEX_NAME}, which is rewritten without their lines)", file=out)
+        if legacy:
+            print(f"left alone: {legacy} cached playback clip(s) have no entry in data/clips/{CLIP_INDEX_NAME} — they were "
+                  "made before the app recorded which recording each clip came from, so they cannot be matched to one "
+                  "recording. `wipe --all` removes them.", file=out)
+        else:
+            print(f"left alone: no clip without a data/clips/{CLIP_INDEX_NAME} entry — every cached playback clip can be "
+                  "matched to a recording", file=out)
     print("never touched: the original recordings themselves, in " +
           (", ".join(plan["sources"]) or "(no sources configured)"), file=out)
 
@@ -389,6 +500,7 @@ def apply(plan):
             if os.path.exists(p):
                 os.remove(p)
                 removed_files.append(p)
+        _clip_index_prune({os.path.basename(p) for p in checked if not os.path.exists(p)})  # drop their index lines
     return {"removed_files": removed_files, "removed_db": removed_db}
 
 
@@ -449,7 +561,13 @@ def run(scope="all", rec_id=None, yes=False, force=False, stdin=None, stdout=Non
               + (", ".join(f"{k} {v}" for k, v in res["removed_db"].items()) or "none"), file=out)
         for p in res["removed_files"]:
             print(f"  removed: {p}", file=out)
+        clips = [p for p in res["removed_files"] if os.path.dirname(p) == _clip_dir()]
+        if clips:
+            print(f"  removed {len(clips)} cached playback clip(s) whose index entry named this recording's file", file=out)
         if not res["removed_files"]:
-            print("  (no per-recording files: it had no voiceprint or cached audio)", file=out)
+            print("  (no per-recording files: it had no voiceprint, cached audio or indexed playback clip)", file=out)
+        if plan["clip_unindexed"]:
+            print(f"  checked, not deleted: {len(plan['clip_unindexed'])} cached playback clip(s) with no data/clips/"
+                  f"{CLIP_INDEX_NAME} entry — they cannot be attributed to a recording; `wipe --all` removes them", file=out)
     print("  kept: the original recordings, in " + (", ".join(plan["sources"]) or "(no sources configured)"), file=out)
     return 0, res

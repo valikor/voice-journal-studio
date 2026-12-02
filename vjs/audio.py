@@ -11,6 +11,10 @@ WAV_CACHE = DATA / "wav"
 CLIP_CACHE = DATA / "clips"
 WAV_CACHE.mkdir(exist_ok=True)
 CLIP_CACHE.mkdir(exist_ok=True)
+# Which recording a clip was cut from: one "<key>\t<source path>" line per clip file this module creates, so
+# `vjs wipe --recording <id>` can delete that recording's clips (vjs/wipe.py). Append-only: a single O_APPEND
+# write of one full line, so two processes never interleave. Older clips have no line and cannot be matched.
+CLIP_INDEX = CLIP_CACHE / "index.tsv"
 
 
 def probe_duration(path):
@@ -45,7 +49,10 @@ def drop_wav(rec_id):
 
 
 def clip(path, start, end, fmt="m4a"):
-    """Cut [start,end] seconds from the original file for browser playback."""
+    """Cut [start,end] seconds from the original file for browser playback.
+
+    A new clip file gets one line in CLIP_INDEX ("<key>\\t<path>"), so `vjs wipe --recording <id>` can delete the
+    clips that came from one recording. Reusing an existing clip writes nothing."""
     start = max(0.0, float(start))
     end = max(start + 0.2, float(end))
     key = hashlib.sha1(f"{path}|{start:.2f}|{end:.2f}|{fmt}".encode()).hexdigest()[:20]
@@ -60,4 +67,19 @@ def clip(path, start, end, fmt="m4a"):
         )
         if tmp.exists():
             tmp.replace(out)  # atomic: concurrent requests never see a half-written clip
+            try:
+                _index_clip(key, path)
+            except Exception:  # indexing is best effort: playback must not fail over it
+                pass
     return out
+
+
+def _index_clip(key, path):
+    """Append one "<key>\t<path>" line saying clip file <key> was cut from <path>. One write() of one whole line."""
+    line = f"{key}\t{path}\n".encode("utf-8", "surrogateescape")
+    flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_CLOEXEC", 0)
+    fd = os.open(CLIP_INDEX, flags, 0o644)
+    try:
+        os.write(fd, line)
+    finally:
+        os.close(fd)

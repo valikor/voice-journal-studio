@@ -17,11 +17,14 @@ The recordings are of children. Treat the whole tool as a privacy product.
 |---|---|
 | `./vjs.sh wipe` | **Dry run (the default):** lists everything `--all` would remove — paths, sizes, row counts, a total. Deletes nothing. |
 | `./vjs.sh wipe --yes` | Deletes all of it. You must type the word `wipe` at the prompt; anything else cancels. |
-| `./vjs.sh wipe --recording <id>` | Dry run for one recording: its database rows and the files derived from it. |
+| `./vjs.sh wipe --recording <id>` | Dry run for one recording: its database rows and the files derived from it, including its cached playback clips. |
 | `./vjs.sh wipe --recording <id> --yes` | Deletes those (same prompt). |
 
-* `--all` (the default scope) removes the project's `data/` directory: the database, playback clips, the 16 kHz cache, voiceprints, exports, trained models (`data/ft`), logs and run state.
-* `--recording <id>` removes that recording's rows (segments, moments and their lines, usage flags, listening verdicts, history) and its files: the voiceprint and the cached audio. The database file itself stays. The original file is never deleted. Cached playback clips are named by a hash of the source path and times, so they cannot be matched to one recording; the dry run says how many there are and `--all` removes them.
+* `--all` (the default scope) removes the project's `data/` directory: the database, playback clips and their index (`data/clips/index.tsv`), the 16 kHz cache, voiceprints, exports, trained models (`data/ft`), logs and run state.
+* `--recording <id>` removes that recording's rows (segments, moments and their lines, usage flags, listening verdicts, history) and its files: the voiceprint, the cached audio and its cached playback clips. The database file itself stays. The original file is never deleted.
+  * Clips are matched through `data/clips/index.tsv`: every time the app cuts a playback clip it appends one line, `<clip key>` + tab + `<path of the recording file the clip was cut from>`. The recording's file path is looked up in the database (its current path and any path the file had before it was moved) and only lines naming it are matched. The dry run lists every clip it will delete; after a deletion those lines are removed from the index.
+  * Clips with no line in the index were made before this version recorded it. They cannot be matched to a recording, so they are counted in the dry run and kept; `--all` removes them.
+  * The index is only ever used as a list of names inside `data/clips` (`<key>.m4a` / `<key>.wav`): a line whose key is not exactly that shape (for example `../x`) is ignored, and nothing inside the configured `sources` folders is ever deleted, whatever a line says.
 * Confirmation: `--yes` asks you to type `wipe`. If stdin is not a terminal (a script, CI), `--yes` refuses unless `--force` is also given.
 * Safety: nothing inside the configured `sources` folders is ever deleted (and if a source folder contains the project, the run is refused). A run is refused before anything is deleted if a target resolves outside the project data directory or through a symlink. Each target is checked again immediately before deletion.
 * After it finishes, `wipe` prints what was removed and confirms the original recordings were kept.

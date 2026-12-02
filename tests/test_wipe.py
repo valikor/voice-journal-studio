@@ -1,4 +1,4 @@
-"""T-005: tests for `vjs wipe` (vjs/wipe.py).
+"""T-005 (and T-008: clip index) tests for `vjs wipe` (vjs/wipe.py).
 
 Run:  python3 -m unittest tests.test_wipe -v     (pytest is not installed; plain unittest)
 
@@ -237,6 +237,28 @@ class WipeTest(unittest.TestCase):
         self.assertFalse((self.data / "wav" / "recA.wav").exists())
         self.assertTrue((self.data / "clips" / "abc.m4a").exists())   # unattributable clips stay
         self.assertTrue((self.data / "exports" / "x.json").exists())
+        self.assert_originals_alive()
+
+    def test_recording_counts_legacy_clips_and_says_all_removes_them(self):
+        # data/clips/index.tsv does not exist here (clips made before T-008): none can be matched
+        legacy = self.data / "clips" / ("0" * 20 + ".m4a")
+        legacy.write_bytes(b"old clip")
+        code, out = self.run_cli("wipe", "--recording", "recA")
+        self.assertEqual(code, 0, out)
+        self.assertIn("left alone: 1 cached playback clip(s) have no entry", out)  # abc.m4a, the only clip
+        self.assertIn("`wipe --all` removes them", out)  # named in both the dry run and the result
+        code, out = self.run_cli("wipe", "--recording", "recA", "--yes", stdin=_TTY("wipe\n"))
+        self.assertEqual(code, 0, out)
+        self.assertIn("checked, not deleted: 1 cached playback clip(s)", out)
+        self.assertTrue(legacy.exists(), "a clip that cannot be matched must never be guessed at")
+        self.assertTrue((self.data / "clips" / "abc.m4a").exists())
+
+    def test_all_removes_the_clip_index_with_the_clips(self):
+        idx = self.data / "clips" / "index.tsv"
+        idx.write_text(f"{'0' * 20}\t/somewhere/memo1.m4a\n", encoding="utf-8")
+        code, out = self.run_cli("wipe", "--yes", stdin=_TTY("wipe\n"))
+        self.assertEqual(code, 0, out)
+        self.assertFalse(idx.exists())
         self.assert_originals_alive()
 
     def test_recording_unknown_id_refuses(self):
