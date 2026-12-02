@@ -1,5 +1,6 @@
 # Tests on a clean macOS runner: no data/, no .venv, no whisper/LM Studio; network only for pip and the actions.
-# tests.test_setup_sh (~270 s, real pip installs) is left out until it fakes pip (F-15); `bash -n` covers setup.sh syntax.
+# tests.test_setup_sh runs setup.sh in throwaway copies with stubbed pip/brew/ffmpeg/curl (no network, ~10 s, F-15);
+# its one test that must hide a real Homebrew tool from setup.sh skips on a runner that has one.
 # The steps are the commands CONTRIBUTING.md lists (plus parse and PII checks), run from the project folder.
 # tests/test_idempotent_edits.py needs an app engine; it skips (never fails) when it cannot start one.
 name: CI
@@ -32,7 +33,7 @@ jobs:
           python3 -m pip install -r requirements.txt
 
       - name: Unit tests (plain unittest)
-        run: python3 -m unittest -v tests.test_textutil tests.test_notes_pure tests.test_doctor tests.test_wipe
+        run: python3 -m unittest -v tests.test_textutil tests.test_notes_pure tests.test_doctor tests.test_wipe tests.test_setup_sh
 
       - name: Note-vs-card examples (plain script)
         run: python3 tests/test_notes.py

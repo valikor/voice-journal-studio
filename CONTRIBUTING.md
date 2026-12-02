@@ -17,6 +17,7 @@ python3 -m unittest tests.test_idempotent_edits -v   # starts the review app on 
 node tests/test_notation.js                   # needs Node; reads the parser out of web/app.js
 ```
 
+- `tests/test_setup_sh.py` runs `scripts/setup.sh` inside throwaway copies of the checkout with a fake HOME and stub tools (pip, brew, ffmpeg, whisper-server, curl), so it takes seconds and never downloads or installs anything. Its one test that has to hide a real Homebrew tool from `setup.sh` skips on a Mac where that cannot be done.
 - `tests/test_idempotent_edits.py` applies the same split / added line / hide twice through the app and checks nothing changed. It runs against a copy of `data/studio.db` when that has a card to edit, and otherwise against a synthetic fixture it writes itself (a few lines, one moment, all invented). It needs an interpreter with `requirements.txt` installed (yours, or `.venv` from `setup.sh`) and port 8791 free; without those it skips. Run it as the plain script (`./.venv/bin/python tests/test_idempotent_edits.py`) to get one PASS/FAIL line per check.
 - GitHub Actions runs the same commands on macOS (`.github/workflows/ci.yml`).
 
