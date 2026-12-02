@@ -4,6 +4,10 @@ Run:  python3 -m unittest tests.test_doctor -v     (pytest is not installed; pla
 
 Synthetic data only. Nothing here touches the network or the real config: the HTTP probes run
 against a throwaway localhost socket (`_FakeHTTP`), and every machine-specific check is mocked.
+
+T-010 (F-20): the tests are hermetic — a real LM Studio on 127.0.0.1:1234 (or whisper-server on 8178)
+must not change any result. `HermeticBase` refuses (raises `_RealPortContacted`) any connection to those
+ports; the LM Studio tests stub the /api/v0 probe they used to let through to the real service.
 """
 import io
 import json
@@ -13,7 +17,6 @@ import sys
 import tempfile
 import threading
 import unittest
-from contextlib import contextmanager
 from pathlib import Path
 from unittest import mock
 
@@ -73,16 +76,56 @@ def _readable_dir(testcase):
     testcase.addCleanup(lambda: __import__("shutil").rmtree(d, ignore_errors=True))
     return d
 
-@contextmanager
-def _redirect_native_probe(port):
-    """check_lmstudio always asks 127.0.0.1:1234/api/v0/models; send that one request to our fake server."""
-    real = doctor._localhost_get
+# Ports a real local service listens on: no test may open a connection to either.
+REAL_LMSTUDIO_PORT = 1234               # LM Studio's server (and doctor's default llm.base_url)
+REAL_WHISPER_PORT = 8178                # whisper-server's documented default
+LOOPBACK = ("127.0.0.1", "::1")
 
-    def get(url, timeout=2.0):
-        return real(url.replace(":1234/", ":" + str(port) + "/"), timeout)
 
-    with mock.patch.object(doctor, "_localhost_get", side_effect=get):
-        yield
+class _RealPortContacted(BaseException):
+    """Raised instead of opening a socket to a service that may really be running on this machine."""
+
+
+def _probe_url(url):
+    """The URL check_lmstudio uses for its best-effort /api/v0 probe."""
+    return f"http://{doctor.LMSTUDIO_HOST}:{doctor.LMSTUDIO_PORT}{doctor.LMSTUDIO_NATIVE_PATH}"
+
+
+def _is_real_service(dest):
+    try:
+        host, port = str(dest[0]).lower(), int(dest[1])
+    except (TypeError, IndexError, ValueError):
+        return False
+    if host.startswith("::ffff:"):  # an IPv4-mapped loopback address
+        host = host[len("::ffff:"):]
+    return (host in LOOPBACK or host.startswith("127.")) and port in (REAL_LMSTUDIO_PORT, REAL_WHISPER_PORT)
+
+
+class HermeticBase(unittest.TestCase):
+    """setUp catches any test of this module that tries to open a socket to a real local service.
+
+    Patched at the lowest point (`doctor.socket.create_connection`, which `_localhost_get` itself calls), so
+    no wrapper, URL rewrite or config can sneak a connection through. A test that expects the contact can
+    lift the guard with `_unguarded` (see test_guard_catches_a_contact_with_the_real_port).
+    """
+
+    def setUp(self):
+        super().setUp()
+        real = doctor.socket.create_connection
+
+        def guarded(address, *args, **kwargs):
+            if _is_real_service(address):
+                raise _RealPortContacted(
+                    f"a test tried to connect to {address[0]}:{address[1]} — patch the probe or point it at a fake server")
+            return real(address, *args, **kwargs)
+
+        p = mock.patch.object(doctor.socket, "create_connection", side_effect=guarded)
+        p.start()
+        self.addCleanup(p.stop)
+
+def _unguarded(fn):
+    """The real create_connection while HermeticBase's guard is installed."""
+    return getattr(fn, "side_effect", fn)
 
 
 def _cfg(**whisper):
@@ -250,13 +293,24 @@ class WhisperModelsCheck(unittest.TestCase):
         self.assertIs(r.ok, False)
         self.assertIn("ggml-large-v3.bin", r.message)
 
-class WhisperRunningCheck(unittest.TestCase):
+def _free_port():
+    """A port nothing listens on right now (closed sockets do not stay reserved long enough to matter)."""
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    port = s.getsockname()[1]
+    s.close()
+    return port
+
+
+class WhisperRunningCheck(HermeticBase):
     def test_not_running_is_a_skip_not_a_failure(self):
-        s = socket.socket()
-        s.bind(("127.0.0.1", 0))
-        port = s.getsockname()[1]
-        s.close()  # nothing listening here now
-        r = doctor.check_whisper_running({"whisper": {"host": "127.0.0.1", "port": port}})
+        # the probe itself is stubbed: "nothing here now" must not depend on this machine's port state
+        port = _free_port()
+        with mock.patch.object(doctor, "_localhost_get",
+                               side_effect=ConnectionRefusedError(61, "refused")) as get:
+            r = doctor.check_whisper_running({"whisper": {"host": "127.0.0.1", "port": port}})
+        get.assert_called_once()
+        self.assertEqual(get.call_args[0][0], f"http://127.0.0.1:{port}/")
         self.assertIs(r.ok, True)
         self.assertEqual(r.status, "skip")
         self.assertIn("not running", r.message)  # F-10: neutral wording, no "NOT RUNNING" shout
@@ -268,6 +322,14 @@ class WhisperRunningCheck(unittest.TestCase):
         r = doctor.check_whisper_running({"whisper": {"host": "127.0.0.1", "port": srv.port}})
         self.assertIs(r.ok, True)
         self.assertEqual(r.status, "ok")
+        self.assertEqual(srv.requests, ["GET / HTTP/1.1"])
+
+    def test_default_config_port_is_stubbed_too(self):
+        # whisper.port unset -> doctor falls back to its own default; stub it so that port is never dialled
+        with mock.patch.object(doctor, "_localhost_get", side_effect=ConnectionRefusedError(61, "refused")) as get:
+            r = doctor.check_whisper_running({})
+        self.assertEqual(get.call_args[0][0], f"http://127.0.0.1:{REAL_WHISPER_PORT}/")
+        self.assertEqual(r.status, "skip")
 
     def test_non_local_host_is_never_contacted(self):
         # (no literal addresses here: the PII gate flags IP-shaped strings)
@@ -275,11 +337,43 @@ class WhisperRunningCheck(unittest.TestCase):
             r = doctor.check_whisper_running({"whisper": {"host": ".".join(["10", "1", "2", "3"]), "port": 8178}})
         self.assertEqual(r.status, "skip")
 
-class LMStudioCheck(unittest.TestCase):
+class LMStudioCheck(HermeticBase):
     def _cfg_for(self, port, model="some/model"):
         return {"llm": {"base_url": f"http://127.0.0.1:{port}/v1", "model": model}}
 
+    def _no_native_probe(self):
+        """Silence the best-effort /api/v0 request: it targets the real LM Studio port, so stub it out."""
+        probe = _probe_url(None)
+        real = doctor._localhost_get
+
+        def get(url, timeout=2.0):
+            if url == probe:
+                raise ConnectionRefusedError(61, "api/v0 probe stubbed by the test")
+            return real(url, timeout)
+
+        p = mock.patch.object(doctor, "_localhost_get", side_effect=get)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_default_config_never_reaches_a_real_lmstudio(self):
+        # config with no llm section: the /v1 probe goes to doctor's default URL (the real service's port)
+        with mock.patch.object(doctor, "_localhost_get", side_effect=ConnectionRefusedError(61, "refused")) as get:
+            r = doctor.check_lmstudio({})
+        self.assertEqual(get.call_args[0][0], f"http://127.0.0.1:{REAL_LMSTUDIO_PORT}/v1/models")
+        self.assertIs(r.ok, False)
+        self.assertIn(f"127.0.0.1:{REAL_LMSTUDIO_PORT}/v1/models", r.message)
+
+    def test_guard_catches_a_contact_with_the_real_port(self):
+        """Proves the guard is real: with it lifted, check_lmstudio does dial 127.0.0.1:1234 (the F-20 bug)."""
+        real = _unguarded(doctor.socket.create_connection)
+        with self.assertRaises(_RealPortContacted):  # the guard is installed
+            doctor.socket.create_connection(("127.0.0.1", REAL_LMSTUDIO_PORT), timeout=0.1)
+        with mock.patch.object(doctor.socket, "create_connection", side_effect=real):
+            with self.assertRaises(_RealPortContacted):
+                doctor.check_lmstudio({})
+
     def test_not_answering(self):
+        self._no_native_probe()
         s = socket.socket()
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
@@ -289,6 +383,8 @@ class LMStudioCheck(unittest.TestCase):
         self.assertIn("LM Studio", r.message)
 
     def test_model_loaded_via_openai_endpoint(self):
+        # F-20: no /api/v0 answer (stubbed), exactly as on a machine without one — the /v1 answer decides
+        self._no_native_probe()
         body = json.dumps({"data": [{"id": "some/model", "object": "model"}]}).encode()
         srv = _FakeHTTP((200, {"Content-Type": "application/json", "Content-Length": str(len(body))}, body))
         self.addCleanup(srv.close)
@@ -307,11 +403,12 @@ class LMStudioCheck(unittest.TestCase):
             (200, {"Content-Type": "application/json", "Content-Length": str(len(native))}, native),
         )
         self.addCleanup(srv.close)
-        # the native-endpoint probe is always 127.0.0.1:1234; point it at this fake server
-        with _redirect_native_probe(srv.port):
+        # /v1 on the fake server's /v1; the native probe is aimed at that same server's /api/v0
+        with mock.patch.object(doctor, "LMSTUDIO_PORT", srv.port):
             r = doctor.check_lmstudio(self._cfg_for(srv.port))
         self.assertIs(r.ok, False)
         self.assertIn("no model is loaded", r.message)
+        self.assertEqual([q.split(" ")[1] for q in srv.requests], ["/v1/models", "/api/v0/models"])
 
     def test_native_endpoint_reports_the_loaded_model(self):
         listing = json.dumps({"data": [{"id": "download/a"}, {"id": "download/b"}]}).encode()
@@ -323,12 +420,13 @@ class LMStudioCheck(unittest.TestCase):
              b"%x\r\n" % len(native) + native + b"\r\n0\r\n\r\n"),
         )
         self.addCleanup(srv.close)
-        with _redirect_native_probe(srv.port):
+        with mock.patch.object(doctor, "LMSTUDIO_PORT", srv.port):
             r = doctor.check_lmstudio(self._cfg_for(srv.port))
         self.assertIs(r.ok, True)
         self.assertIn("download/b", r.message)
 
     def test_http_error_is_a_fix_line(self):
+        self._no_native_probe()
         srv = _FakeHTTP((503, {"Content-Length": "0"}, b""))
         self.addCleanup(srv.close)
         r = doctor.check_lmstudio(self._cfg_for(srv.port))
@@ -477,7 +575,7 @@ class Runner(unittest.TestCase):
         self.assertEqual(failed, 0)
         self.assertIn("hint", out.getvalue())
 
-class MachineWithoutWhisper(unittest.TestCase):
+class MachineWithoutWhisper(HermeticBase):
     """The task's acceptance case: no whisper-server on this machine → a clear fix line, no traceback."""
 
     def test_real_checks_on_a_bare_machine(self):

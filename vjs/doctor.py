@@ -30,6 +30,7 @@ SKIP_MARK = "–"  # "not a failure, and not something a tick should claim" — 
 MIN_PYTHON = (3, 10)
 LMSTUDIO_HOST = "127.0.0.1"
 LMSTUDIO_PORT = 1234
+LMSTUDIO_NATIVE_PATH = "/api/v0/models"  # lists which models are actually loaded; kept here so tests can patch it
 
 # Everything the app imports from requirements.txt. (numpy/soundfile/requests are pulled in by
 # pip as well, but they are listed here explicitly so a broken install shows the culprit.)
@@ -269,7 +270,7 @@ def check_lmstudio(cfg):
     w_llm = (cfg or {}).get("llm") or {}
     url = lmstudio_models_url(cfg)
     want = w_llm.get("model")
-    state = f"http://{LMSTUDIO_HOST}:{LMSTUDIO_PORT}/api/v0/models"
+    state = f"http://{LMSTUDIO_HOST}:{LMSTUDIO_PORT}{LMSTUDIO_NATIVE_PATH}"
     if not _is_loopback(url):
         return Result(True, f"skipped: llm.base_url ({url}) is not on this Mac — vjs only talks to LM Studio over localhost", status="skip")
     try:
