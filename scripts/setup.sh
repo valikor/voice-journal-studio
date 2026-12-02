@@ -247,7 +247,7 @@ else
     say "Setup is done. doctor is happy — run ./vjs.sh doctor any time."
 fi
 
-if [ "$DRY_RUN" != 1 ] && [ "${doctor_rc:-0}" -ne 0 ]; then
+if [ "$DRY_RUN" != 1 ] && { [ "${doctor_rc:-0}" -ne 0 ] || [ "$FAILED" -gt 0 ]; }; then
     exit 1
 fi
 exit 0
